@@ -67,11 +67,18 @@ class Queue
             // queue lock — to init, which is exactly what happened when read() came back after
             // ~60s on Swoole 6 while the worker kept draining. Stay alive as long as it does;
             // exit when it dies so supervisor restarts the pair.
-            while (Process::kill($process->pid, 0)) {
+            while (true) {
+                // wait(false) both reaps the child and reports its exit. A bare kill($pid, 0)
+                // check is not enough: a SIGKILLed worker stays a zombie until reaped, and the
+                // pid keeps answering "alive" while nothing is draining the queue.
+                $status = Process::wait(false);
+                if ($status !== false) {
+                    $this->io->error("queue worker {$status['pid']} exited (code {$status['code']}); leaving so supervisor can restart it");
+                    return;
+                }
+
                 sleep(1);
             }
-
-            $this->io->error('queue worker exited; leaving so supervisor can restart it');
         }
     }
 
