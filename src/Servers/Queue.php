@@ -25,6 +25,14 @@ class Queue
             $this->runServices();
 
             while (true){
+                // A worker whose parent was killed is reparented to init and keeps draining
+                // while holding the queue lock, so the next supervised start loses to that
+                // lock and supervisor gives up. Nothing supervises this process any more:
+                // leave and let the parent's replacement own the queue.
+                if (function_exists('posix_getppid') && posix_getppid() === 1) {
+                    break;
+                }
+
                 $queue = Redis::getInstance()->lPop(env('APP_NAME' , 'Fomo') . 'Queue');
                 if ($queue){
                     $data = json_decode($queue , true);
@@ -61,6 +69,12 @@ class Queue
         }, false, 0, true);
 
         $process->start();
+
+        register_shutdown_function(static function () use ($process) {
+            if ($process->pid && Process::kill($process->pid, 0)) {
+                Process::kill($process->pid, 15);
+            }
+        });
 
         if (!$this->daemonize){
             // Supervisor watches this pid, not the worker. Returning hands the worker — and the
