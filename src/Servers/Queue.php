@@ -18,6 +18,8 @@ class Queue
 
     public function start(): void
     {
+        // No pipe: the worker writes straight to whatever supervisor reads, and the parent
+        // tracks the child through its pid instead of blocking on a read that Swoole 6 ends.
         $process = new Process(function (Process $process) {
             setQueueProcessId($process->pid);
             $this->runServices();
@@ -56,12 +58,20 @@ class Queue
                     sleep(1);
                 }
             }
-        });
+        }, false, 0, true);
 
         $process->start();
 
         if (!$this->daemonize){
-            $process->read();
+            // Supervisor watches this pid, not the worker. Returning hands the worker — and the
+            // queue lock — to init, which is exactly what happened when read() came back after
+            // ~60s on Swoole 6 while the worker kept draining. Stay alive as long as it does;
+            // exit when it dies so supervisor restarts the pair.
+            while (Process::kill($process->pid, 0)) {
+                sleep(1);
+            }
+
+            $this->io->error('queue worker exited; leaving so supervisor can restart it');
         }
     }
 
